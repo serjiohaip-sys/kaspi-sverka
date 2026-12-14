@@ -87,6 +87,28 @@ const find = (res, pred) => res.payments.find(pred);
   const subs = S.subsets(items, 25000, 0).map(s => s.map(x => x.rem).sort((a, b) => a - b).join('+')).sort();
   ok(JSON.stringify(subs) === '["25000","7000+18000"]', 'находит все варианты на сумму', subs);
 
+  console.log('Журнал и сводка');
+  {
+    const inv = [{ number: 'J-1', date: '2026-12-01', clientName: 'ТОО А', clientBIN: '111111111111', amount: 1000, dueDate: '2026-12-10' },
+                 { number: 'J-2', date: '2026-12-01', clientName: 'ТОО А', clientBIN: '111111111111', amount: 500, dueDate: '2026-12-05' }];
+    const pay = [{ id: 'p1', date: '2026-12-14', docNo: '1', amount: 1000, payerName: 'ТОО А', payerBIN: '111111111111', purpose: 'оплата по счету J-1' },
+                 { id: 'p2', date: '2026-12-14', docNo: '2', amount: 300, payerName: 'ТОО Б', payerBIN: '222222222222', purpose: 'оплата' }];
+    const st = { invoices: inv, payments: pay, decisions: {}, aliases: {}, settings: { today: '2026-12-14' } };
+    const r1 = S.reconcile(st); const j1 = S.journalDiff({}, r1, '2026-12-14T10:00:00', 'автоматически');
+    ok(j1.events.length === 1 && j1.events[0].by === 'автоматически' && j1.events[0].number === 'J-1', 'автоотметка попадает в журнал', j1.events);
+    ok(S.journalDiff(j1.marks, r1, 'x', 'автоматически').events.length === 0, 'повторный прогон не дублирует события');
+    st.decisions.p2 = { type: 'allocate', alloc: [{ number: 'J-2', amount: 300 }], at: '2026-12-14T11:00:00Z' };
+    const j2 = S.journalDiff(j1.marks, S.reconcile(st), 'y', 'автоматически');
+    ok(j2.events.length === 1 && j2.events[0].by === 'бухгалтер' && j2.events[0].event === 'Оплата подтверждена вручную', 'ручное решение подписано бухгалтером', j2.events);
+    delete st.decisions.p2;
+    const j3 = S.journalDiff(j2.marks, S.reconcile(st), 'z', 'бухгалтер');
+    ok(j3.events.some(e => e.event === 'Отметка снята' && e.number === 'J-2'), 'отмена решения фиксируется');
+    const dg = S.digest(S.reconcile(st), '2026-12-14');
+    ok(dg.paid.length === 1 && dg.review.length === 1 && dg.overdue.some(x => x.number === 'J-2'), 'сводка: оплачено, не распознано, просрочено', dg.text);
+    const up = S.registryUpdates(S.reconcile(st)).find(u => u.number === 'J-1');
+    ok(up && up.status === 'Оплачен' && up.paidDate === '14.12.2026' && up.method === 'автоматически', 'строка для реестра', up);
+  }
+
   console.log(`\nИтого: ${pass} пройдено, ${fail} не пройдено`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

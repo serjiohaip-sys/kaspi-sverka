@@ -1,0 +1,10 @@
+{
+  "name": "ТОО «Пример»",
+  "ownBIN": "123456789012",
+  "sheet": { "url": "https://script.google.com/macros/s/ВАШ_ID/exec", "tokenEnv": "PRIMER_SHEET_TOKEN" },
+  "inbox": "./inbox",
+  "out": "./out",
+  "webhook": "https://example.kz/hooks/sverka",
+  "telegram": { "tokenEnv": "PRIMER_TELEGRAM_TOKEN", "chat": "-1001234567890" },
+  "settings": { "autoThreshold": 0.85, "tolerance": 1, "ignoreBINs": [] }
+}

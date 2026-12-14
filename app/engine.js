@@ -9,7 +9,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
 
   const DEFAULTS = {
     ownBIN: '',              // БИН вашей компании: исходящие и свои переводы не сопоставляются
@@ -230,6 +230,8 @@
     amount: /^(сумма( счета| счёта| к оплате| с ндс)?|итого|к оплате)$/,
     dueDate: /срок( оплаты)?|оплатить до|дата оплаты по договору/,
     paidBefore: /^(оплачено( ранее)?)$/,
+    status: /^статус( оплаты)?$/,
+    method: /^как сопоставлено$/,
     note: /примечани|комментари/,
   };
 
@@ -279,7 +281,12 @@
       const r = rows[i]; const g = k => (k in m ? r[m[k]] : '');
       const number = String(g('number') || '').trim(); const amount = parseAmount(g('amount'));
       if (!number || !(amount > 0)) continue;
-      out.push({ number, date: parseDate(g('date')), clientBIN: normBIN(g('clientBIN')), clientName: String(g('clientName') || ''), amount, dueDate: parseDate(g('dueDate')), paidBefore: parseAmount(g('paidBefore')), note: String(g('note') || '') });
+      // колонки, которые заполняет сам сервис («Как сопоставлено» не пусто), при чтении игнорируются — иначе оплата задвоится.
+      // Если человек сам поставил «Оплачен» или вписал «Оплачено» — считаем это оплатой вне выписки.
+      const byService = String(g('method') || '').trim() !== '';
+      let paidBefore = byService ? 0 : parseAmount(g('paidBefore'));
+      if (!byService && /^оплачен$/i.test(String(g('status') || '').trim())) paidBefore = amount;
+      out.push({ number, date: parseDate(g('date')), clientBIN: normBIN(g('clientBIN')), clientName: String(g('clientName') || ''), amount, dueDate: parseDate(g('dueDate')), paidBefore, note: String(g('note') || '') });
     }
     return { invoices: out, mapped: Object.keys(m) };
   }
@@ -568,6 +575,65 @@
         r.plan.map(a => `${a.number} (${ru(a.amount)})`).join('; '), r.advance ? ru(r.advance) : '']));
   }
 
-  return { VERSION, DEFAULTS, RULES, STATUS_RU, parseAmount, parseDate, normBIN, normNo, normName, nameSim, decodeBytes, parse1C, parseCSV, toCSV, readXLSX,
+
+  // ---------- журнал отметок ----------
+  // marks: снимок «платёж → счёт» прошлого расчёта. Возвращает события и новый снимок.
+  function currentMarks(res) {
+    const m = {};
+    for (const x of res.invoices) for (const a of x.allocs) m[a.pid + '|' + x.number] = { amount: a.amount, status: a.status, date: a.date, docNo: a.docNo, rule: a.rule };
+    for (const r of res.payments) if (r.status === 'ignored') m[r.payment.id + '|—'] = { amount: r.payment.amount, status: 'ignored', date: r.payment.date, docNo: r.payment.docNo, rule: 'IGNORED', note: r.note || '' };
+    return m;
+  }
+  function journalDiff(prev, res, at, by) {
+    const cur = currentMarks(res), ev = [];
+    const pay = new Map(res.payments.map(r => [r.payment.id, r.payment]));
+    const inv = new Map(res.invoices.map(x => [x.number, x]));
+    const base = (key, m) => { const [pid, number] = key.split('|'); const p = pay.get(pid) || {}; const x = inv.get(number) || {};
+      return { at, by: m.status === 'manual' || m.status === 'ignored' ? (by && by !== 'автоматически' ? by : 'бухгалтер') : 'автоматически', pid, number: number === '—' ? '' : number, client: x.clientName || p.payerName || '',
+        amount: m.amount, payDate: m.date, docNo: m.docNo, payer: p.payerName || '', rule: RULES[m.rule] || m.rule }; };
+    for (const k in cur) {
+      const o = prev && prev[k];
+      if (!o) ev.push(Object.assign(base(k, cur[k]), { event: cur[k].status === 'ignored' ? 'Платёж отмечен как не относящийся к счетам' : cur[k].status === 'manual' ? 'Оплата подтверждена вручную' : 'Оплата отмечена автоматически' }));
+      else if (o.amount !== cur[k].amount || o.status !== cur[k].status) ev.push(Object.assign(base(k, cur[k]), { event: 'Отметка изменена: ' + o.amount + ' → ' + cur[k].amount }));
+    }
+    for (const k in prev || {}) if (!cur[k]) ev.push(Object.assign(base(k, prev[k]), { by, event: 'Отметка снята' }));
+    return { events: ev, marks: cur };
+  }
+  function journalRows(journal) {
+    return [['Когда', 'Кто', 'Событие', 'Счёт', 'Клиент', 'Сумма', 'Платёж: дата', '№ п/п', 'Плательщик', 'Правило']]
+      .concat(journal.map(e => [e.at.replace('T', ' ').slice(0, 19), e.by, e.event, e.number, e.client, ru(e.amount), rd(e.payDate), e.docNo, e.payer, e.rule]));
+  }
+
+  // ---------- сводка за день ----------
+  function digest(res, day) {
+    day = day || res.summary.today;
+    const paid = [];
+    for (const x of res.invoices) for (const a of x.allocs) if (a.date === day) paid.push({ number: x.number, client: x.clientName, amount: a.amount, full: x.status === 'paid' || x.status === 'overpaid', how: a.status === 'manual' ? 'вручную' : 'авто' });
+    const review = res.payments.filter(r => r.status === 'review');
+    const overdue = res.invoices.filter(x => x.overdueDays > 0).sort((a, b) => b.overdueDays - a.overdueDays);
+    const m = n => (Math.round(n * 100) / 100).toLocaleString('ru-RU') + ' ₸';
+    const L = [`Сверка оплат Kaspi — сводка за ${rd(day)}`, ''];
+    L.push(`✅ Оплачено за день: ${paid.length} ${paid.length ? '— ' + m(paid.reduce((s, x) => s + x.amount, 0)) : ''}`.trim());
+    paid.slice(0, 20).forEach(x => L.push(`  • ${x.number} ${x.client}: ${m(x.amount)}${x.full ? '' : ' (частично)'}${x.how === 'вручную' ? ', вручную' : ''}`));
+    if (paid.length > 20) L.push(`  … и ещё ${paid.length - 20}`);
+    L.push('', `⚠️ Не распознано / на проверке: ${review.length}${review.length ? ' — ' + m(review.reduce((s, r) => s + r.payment.amount, 0)) : ''}`);
+    review.slice(0, 15).forEach(r => L.push(`  • ${rd(r.payment.date)} ${r.payment.payerName || r.payment.payerBIN || 'без плательщика'}: ${m(r.payment.amount)} — ${r.ruleText}`));
+    if (review.length > 15) L.push(`  … и ещё ${review.length - 15}`);
+    L.push('', `⏰ Просроченные счета: ${overdue.length}${overdue.length ? ' — ' + m(overdue.reduce((s, x) => s + x.remaining, 0)) : ''}`);
+    overdue.slice(0, 15).forEach(x => L.push(`  • ${x.number} ${x.clientName}: ${m(x.remaining)}, ${x.overdueDays} дн.`));
+    if (overdue.length > 15) L.push(`  … и ещё ${overdue.length - 15}`);
+    L.push('', `Дебиторка всего: ${m(res.summary.receivable)}, автоматически сопоставлено ${Math.round(res.summary.autoRate * 100)}% поступлений.`);
+    return { day, paid, review: review.map(r => ({ date: r.payment.date, docNo: r.payment.docNo, amount: r.payment.amount, payer: r.payment.payerName, payerBIN: r.payment.payerBIN, purpose: r.payment.purpose, reason: r.ruleText, proposal: r.plan })),
+      overdue: overdue.map(x => ({ number: x.number, client: x.clientName, remaining: x.remaining, overdueDays: x.overdueDays })), text: L.join('\n') };
+  }
+
+  // ---------- запись статусов в реестр (Google Таблица и др.) ----------
+  function registryUpdates(res) {
+    return res.invoices.map(x => ({ number: x.number, status: STATUS_RU[x.status], paidDate: rd(x.paidDate), paid: x.paid, remaining: x.remaining,
+      payments: x.allocs.map(a => `№${a.docNo || '—'} от ${rd(a.date)}: ${ru(a.amount)}`).join('; '),
+      method: [...new Set(x.allocs.map(a => a.status === 'manual' ? 'вручную' : 'автоматически'))].join(', ') }));
+  }
+
+  return { currentMarks, journalDiff, journalRows, digest, registryUpdates, VERSION, DEFAULTS, RULES, STATUS_RU, parseAmount, parseDate, normBIN, normNo, normName, nameSim, decodeBytes, parse1C, parseCSV, toCSV, readXLSX,
     paymentsFromRows, invoicesFromRows, parseFile, paymentId, findRefs, subsets, reconcile, registryRows, paymentRows, todayISO };
 });

@@ -1,14 +1,17 @@
 {
   "name": "kaspi-sverka",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Автоматическая сверка поступлений Kaspi Bank со счетами на оплату",
   "private": true,
   "license": "UNLICENSED",
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
-    "test": "node tests/test_engine.js",
+    "test": "node tests/test_engine.js && node tests/test_sheets.js",
     "demo-data": "node cli/make_demo.js",
     "demo": "node cli/reconcile.js --invoices samples/reestr_schetov.xlsx --inbox samples/vypiski --out out --own-bin 990000000001 --today 2026-12-14",
-    "start": "npx --yes serve app"
+    "start": "npx --yes serve app",
+    "all": "node cli/run-all.js companies --digest"
   }
 }

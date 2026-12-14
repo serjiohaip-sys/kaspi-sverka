@@ -2,7 +2,12 @@
 (function () {
   'use strict';
   const S = window.Sverka;
-  const KEY = 'kaspi-sverka-v1';
+  const PKEY = 'kaspi-sverka-profiles';
+  const keyOf = id => id === 'main' ? 'kaspi-sverka-v1' : 'kaspi-sverka-v1:' + id; // 'main' — ключ первой версии, старые данные сохраняются
+  let profiles = (() => { try { const p = JSON.parse(localStorage.getItem(PKEY)); if (p && p.list && p.list.length) return p; } catch (e) { /* нет профилей */ } return { current: 'main', list: [{ id: 'main', name: 'Моя компания' }] }; })();
+  const KEY = () => keyOf(profiles.current);
+  const saveProfiles = () => { try { localStorage.setItem(PKEY, JSON.stringify(profiles)); } catch (e) { /* хранилище недоступно */ } };
+  let actor = 'автоматически'; // кто совершил последнее действие — для журнала
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = n => (Math.round(n * 100) / 100).toLocaleString('ru-RU', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' ₸';
@@ -13,13 +18,13 @@
   let res = null;
   const ui = { tab: 'review', payFilter: 'all', payQ: '', invFilter: 'all', invQ: '', extra: {} };
 
-  function blank() { return { invoices: [], payments: [], decisions: {}, aliases: {}, settings: Object.assign({}, S.DEFAULTS, { today: null }), files: [] }; }
+  function blank() { return { invoices: [], payments: [], decisions: {}, aliases: {}, settings: Object.assign({}, S.DEFAULTS, { today: null }), files: [], journal: [], marks: {} }; }
   function load() {
-    try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.invoices) return Object.assign(blank(), s); } catch (e) { /* повреждённые данные — начинаем заново */ }
+    try { const s = JSON.parse(localStorage.getItem(KEY())); if (s && s.invoices) return Object.assign(blank(), s); } catch (e) { /* повреждённые данные — начинаем заново */ }
     return blank();
   }
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    try { localStorage.setItem(KEY(), JSON.stringify(state)); }
     catch (e) { toast('Не удалось сохранить в браузере: ' + e.message); }
   }
   function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 3200); }
@@ -65,14 +70,18 @@
   // ---------- отрисовка ----------
   function refresh() {
     const hasData = state.invoices.length || state.payments.length;
-    $('#empty').hidden = !!hasData; $('#dash').hidden = !hasData; $('#btnExport').disabled = !state.invoices.length;
+    $('#empty').hidden = !!hasData; $('#dash').hidden = !hasData; $('#btnExport').disabled = !state.invoices.length; $('#btnDigest').disabled = !hasData;
+    renderCompanies();
     if (!hasData) return;
     res = S.reconcile(state);
+    const jd = S.journalDiff(state.marks || {}, res, nowLocal(), actor);
+    if (jd.events.length) { state.journal = (state.journal || []).concat(jd.events).slice(-5000); state.marks = jd.marks; save(); }
+    actor = 'автоматически';
     renderKpis(); renderAging();
     $('#cReview').textContent = res.summary.review || '';
     document.querySelectorAll('[role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === ui.tab)));
-    ['review', 'payments', 'invoices', 'clients'].forEach(t => { $('#p-' + t).hidden = t !== ui.tab; });
-    ({ review: renderReview, payments: renderPayments, invoices: renderInvoices, clients: renderClients })[ui.tab]();
+    ['review', 'payments', 'invoices', 'clients', 'journal'].forEach(t => { $('#p-' + t).hidden = t !== ui.tab; });
+    ({ review: renderReview, payments: renderPayments, invoices: renderInvoices, clients: renderClients, journal: renderJournal })[ui.tab]();
   }
 
   function renderKpis() {
@@ -193,7 +202,7 @@
       card.querySelectorAll('.pick label').forEach(l => { const cb = l.querySelector('input[type=checkbox]'); if (cb && cb.checked) { const a = parseFloat(l.querySelector('[data-amt]').value) || 0; if (a > 0) alloc.push({ number: cb.dataset.no, amount: a }); } });
       const btn = card.querySelector('[data-act=ok]');
       if (!alloc.length && !btn.dataset.sure) { btn.dataset.sure = '1'; btn.textContent = 'Учесть весь платёж как аванс?'; return; }
-      state.decisions[p.id] = { type: 'allocate', alloc, at: new Date().toISOString() };
+      state.decisions[p.id] = { type: 'allocate', alloc, at: new Date().toISOString() }; actor = 'бухгалтер';
       const rem = card.querySelector('[data-remember]');
       if (rem && rem.checked && alloc.length) {
         const IN = invByNo(); const bins = new Set(alloc.map(a => IN.get(a.number).clientBIN));
@@ -201,9 +210,9 @@
       }
       save(); refresh(); toast(alloc.length ? `Подтверждено: ${alloc.map(a => a.number).join(', ')}` : 'Платёж учтён как аванс');
     });
-    card.querySelector('[data-act=ignore]').addEventListener('click', () => { state.decisions[p.id] = { type: 'ignore', at: new Date().toISOString() }; save(); refresh(); toast('Платёж отмечен как не относящийся к счетам'); });
+    card.querySelector('[data-act=ignore]').addEventListener('click', () => { state.decisions[p.id] = { type: 'ignore', at: new Date().toISOString() }; actor = 'бухгалтер'; save(); refresh(); toast('Платёж отмечен как не относящийся к счетам'); });
     const un = card.querySelector('[data-act=unforce]');
-    if (un) un.addEventListener('click', () => { delete state.decisions[p.id]; save(); refresh(); });
+    if (un) un.addEventListener('click', () => { delete state.decisions[p.id]; actor = 'бухгалтер'; save(); refresh(); });
   }
 
   // ---------- поступления ----------
@@ -227,8 +236,8 @@
     $('#payQ').addEventListener('input', e => { ui.payQ = e.target.value; renderPaymentsKeepFocus('#payQ'); });
     $('#payF').addEventListener('change', e => { ui.payFilter = e.target.value; renderPayments(); });
     $('#expPay').addEventListener('click', () => download('postupleniya_' + stamp() + '.csv', S.toCSV(S.paymentRows(res))));
-    $('#p-payments').querySelectorAll('[data-undo]').forEach(b => b.addEventListener('click', () => { delete state.decisions[b.dataset.undo]; save(); refresh(); toast('Решение отменено — платёж снова разобран автоматически'); }));
-    $('#p-payments').querySelectorAll('[data-recheck]').forEach(b => b.addEventListener('click', () => { state.decisions[b.dataset.recheck] = { type: 'review' }; save(); refresh(); toast('Платёж перенесён на проверку'); }));
+    $('#p-payments').querySelectorAll('[data-undo]').forEach(b => b.addEventListener('click', () => { delete state.decisions[b.dataset.undo]; actor = 'бухгалтер'; save(); refresh(); toast('Решение отменено — платёж снова разобран автоматически'); }));
+    $('#p-payments').querySelectorAll('[data-recheck]').forEach(b => b.addEventListener('click', () => { state.decisions[b.dataset.recheck] = { type: 'review' }; actor = 'бухгалтер'; save(); refresh(); toast('Платёж перенесён на проверку'); }));
   }
   function renderPaymentsKeepFocus(sel) { const el = $(sel), pos = el.selectionStart; renderPayments(); const n = $(sel); n.focus(); n.setSelectionRange(pos, pos); }
 
@@ -263,13 +272,73 @@
       .concat(res.clients.map(c => [c.clientName, c.clientBIN, c.count, c.debt.toFixed(2), c.overdue.toFixed(2), c.maxOverdue, (adv.get(c.clientBIN) || 0).toFixed(2)])))));
   }
 
+  // ---------- журнал ----------
+  function renderJournal() {
+    const q = (ui.jQ || '').toLowerCase();
+    const all = (state.journal || []).slice().reverse();
+    const list = all.filter(e => !q || [e.event, e.number, e.client, e.payer, e.by, e.docNo].join(' ').toLowerCase().includes(q)).slice(0, 500);
+    $('#p-journal').innerHTML = `<div class="toolbar"><input type="search" id="jQ" placeholder="Поиск: счёт, клиент, плательщик, событие" value="${esc(ui.jQ || '')}">
+        <span class="muted">${all.length} событий${list.length < all.length && !q ? ', показаны последние 500' : ''}</span><span style="flex:1"></span><button class="btn sm" id="expJ">Выгрузить журнал</button></div>
+      <div class="tablewrap card"><table><thead><tr><th>Когда</th><th>Кто</th><th>Событие</th><th>Счёт</th><th class="num">Сумма</th><th>Платёж</th></tr></thead><tbody>
+      ${list.map(e => `<tr><td>${esc(e.at.replace('T', ' ').slice(0, 16))}</td><td>${esc(e.by)}</td><td>${esc(e.event)}<br><small>${esc(e.rule || '')}</small></td>
+        <td>${esc(e.number || '—')}<br><small>${esc(e.client)}</small></td><td class="num">${money(e.amount)}</td><td><small>${d(e.payDate)} № ${esc(e.docNo || '—')}<br>${esc(e.payer)}</small></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Событий пока нет</td></tr>'}
+      </tbody></table></div>`;
+    $('#jQ').addEventListener('input', e => { ui.jQ = e.target.value; const pos = e.target.selectionStart; renderJournal(); const n = $('#jQ'); n.focus(); n.setSelectionRange(pos, pos); });
+    $('#expJ').addEventListener('click', () => download('zhurnal_' + stamp() + '.csv', S.toCSV(S.journalRows(state.journal || []))));
+  }
+  function nowLocal() { const t = new Date(); return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 19); }
+
+  // ---------- сводка за день ----------
+  function showText(title, text, note) {
+    $('#cpTitle').textContent = title; $('#cpText').value = text; $('#cpNote').textContent = note;
+    if (!$('#dlgCopy').open) $('#dlgCopy').showModal();
+  }
+  function openDigest() {
+    const dg = S.digest(res, res.summary.today);
+    showText('Сводка за ' + d(dg.day), dg.text, 'Её же автоматический режим присылает в Telegram или на webhook каждый день. Можно скопировать и отправить вручную.');
+  }
+
+  // ---------- компании ----------
+  function renderCompanies() {
+    const cur = profiles.list.find(p => p.id === profiles.current);
+    if (cur && state.settings.companyName && cur.name !== state.settings.companyName) { cur.name = state.settings.companyName; saveProfiles(); }
+    $('#company').innerHTML = profiles.list.map(p => `<option value="${esc(p.id)}" ${p.id === profiles.current ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  }
+  function switchCompany(id) { profiles.current = id; saveProfiles(); state = load(); ui.tab = 'review'; refresh(); toast('Компания: ' + profiles.list.find(p => p.id === id).name); }
+  function addCompany() {
+    const id = 'c' + Date.now().toString(36); const name = 'Компания ' + (profiles.list.length + 1);
+    profiles.list.push({ id, name }); saveProfiles(); switchCompany(id);
+    state.settings.companyName = name; save(); $('#dlgSettings').close(); openSettings();
+  }
+
+  // ---------- Google Таблица ----------
+  function sheetCfg() { const u = (state.settings.sheetUrl || '').trim(), t = state.settings.sheetToken || ''; if (!u) throw new Error('укажите адрес веб-приложения Apps Script'); return { u, t }; }
+  async function sheetLoad() {
+    try {
+      saveSettings(); const { u, t } = sheetCfg();
+      const r = await fetch(u + (u.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(t));
+      const j = await r.json(); if (!j.ok) throw new Error(j.error || r.status);
+      const inv = S.invoicesFromRows(j.values).invoices;
+      state.invoices = inv; save(); refresh(); toast(`Из таблицы «${j.sheet}» загружено счетов: ${inv.length}`);
+    } catch (e) { toast('Google Таблица: ' + e.message); }
+  }
+  async function sheetSave() {
+    try {
+      saveSettings(); const { u, t } = sheetCfg(); if (!res) throw new Error('нет данных');
+      const unsent = (state.journal || []).filter(e => !e.sent);
+      const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: t, updates: S.registryUpdates(res), journal: unsent.map(e => Object.assign({}, e, { sent: undefined })) }) });
+      const j = await r.json(); if (!j.ok) throw new Error(j.error || r.status);
+      unsent.forEach(e => { e.sent = true; }); save();
+      toast(`В таблицу записано: строк ${j.updated}, событий журнала ${j.journal}${j.skippedManual ? `; ручных отметок не тронуто ${j.skippedManual}` : ''}`);
+    } catch (e) { toast('Google Таблица: ' + e.message); }
+  }
+
   // ---------- выгрузка и настройки ----------
   const stamp = () => new Date().toISOString().slice(0, 10);
   const framed = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
   function download(name, text, type = 'text/csv;charset=utf-8') {
     if (framed) { // во встроенном окне скачивание заблокировано — показываем текст для копирования
-      $('#cpTitle').textContent = name; $('#cpText').value = text.replace(/^\uFEFF/, '').replace(/;/g, name.endsWith('.csv') ? '\t' : ';');
-      if (!$('#dlgCopy').open) $('#dlgCopy').showModal(); return;
+      showText(name, text.replace(/^\uFEFF/, '').replace(/;/g, name.endsWith('.csv') ? '\t' : ';'), 'Скачивание файлов в этом окне недоступно. Скопируйте содержимое и вставьте в Excel или в пустой файл .csv.'); return;
     }
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
@@ -278,6 +347,8 @@
     const s = state.settings;
     $('#sOwn').value = s.ownBIN || ''; $('#sTol').value = s.tolerance; $('#sThr').value = s.autoThreshold; $('#sThrV').textContent = pct(s.autoThreshold);
     $('#sIgn').value = (s.ignoreBINs || []).join(', ');
+    $('#sName').value = s.companyName || (profiles.list.find(p => p.id === profiles.current) || {}).name || '';
+    $('#sUrl').value = s.sheetUrl || ''; $('#sTok').value = s.sheetToken || '';
     const names = new Map(state.invoices.map(x => [S.normBIN(x.clientBIN), x.clientName]));
     const al = Object.entries(state.aliases);
     $('#aliasList').innerHTML = al.length ? `<b>Запомненные плательщики</b><ul>${al.map(([k, v]) => `<li>${esc(k.replace(/^bin:/, 'БИН/ИИН ').replace(/^name:/, ''))} → ${esc(names.get(v) || v)} <button type="button" class="btn sm" data-unalias="${esc(k)}">забыть</button></li>`).join('')}</ul>` : '';
@@ -288,6 +359,7 @@
     const s = state.settings;
     s.ownBIN = S.normBIN($('#sOwn').value); s.tolerance = Math.max(0, +$('#sTol').value || 0); s.autoThreshold = +$('#sThr').value;
     s.ignoreBINs = $('#sIgn').value.split(/[,;\s]+/).map(S.normBIN).filter(Boolean);
+    s.companyName = $('#sName').value.trim() || s.companyName; s.sheetUrl = $('#sUrl').value.trim(); s.sheetToken = $('#sTok').value;
     save(); refresh();
   }
 
@@ -296,6 +368,11 @@
   $('#btnDemo').addEventListener('click', loadDemo); $('#btnDemo2').addEventListener('click', loadDemo);
   $('#btnExport').addEventListener('click', () => { download('reestr_schetov_' + stamp() + '.csv', S.toCSV(S.registryRows(res))); toast('Реестр со статусами оплаты выгружен (CSV открывается в Excel)'); });
   $('#btnSettings').addEventListener('click', openSettings);
+  $('#btnDigest').addEventListener('click', openDigest);
+  $('#company').addEventListener('change', e => switchCompany(e.target.value));
+  $('#btnAddCo').addEventListener('click', addCompany);
+  $('#btnSheetLoad').addEventListener('click', sheetLoad);
+  $('#btnSheetSave').addEventListener('click', sheetSave);
   $('#sThr').addEventListener('input', e => { $('#sThrV').textContent = pct(+e.target.value); });
   $('#btnSave').addEventListener('click', saveSettings);
   $('#dlgSettings').addEventListener('close', saveSettings);
