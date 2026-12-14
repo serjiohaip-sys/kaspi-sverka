@@ -1,0 +1,6 @@
+out/
+node_modules/
+*.tmp
+docs/*.pdf
+docs/*.docx
+docs/soprovoditelnoe_WhatsApp.txt

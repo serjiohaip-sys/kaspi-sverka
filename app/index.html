@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сверка оплат Kaspi со счетами</title>
+<meta name="claude:search" content="Рабочее место бухгалтера для сверки поступлений на счёт Kaspi Bank со счетами на оплату. Загружаются реестр счетов и выписка (1С, Excel, CSV); платежи сопоставляются по номеру счёта, БИН/ИИН и сумме, спорные выносятся на подтверждение. Показывает оплаченные счета, очередь проверки и дебиторскую задолженность по срокам; есть демо-данные.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">₸</div>
+    <div><h1>Сверка оплат</h1><p class="sub">Поступления Kaspi Bank ↔ счета на оплату</p></div>
+  </div>
+  <div class="actions">
+    <label class="btn primary" for="file">Загрузить файлы</label>
+    <input id="file" type="file" multiple accept=".txt,.csv,.xlsx" hidden>
+    <button class="btn" id="btnDemo">Демо-данные</button>
+    <button class="btn" id="btnExport" disabled>Выгрузить реестр</button>
+    <button class="btn icon" id="btnSettings" title="Настройки" aria-label="Настройки">⚙</button>
+  </div>
+</header>
+
+<main>
+  <section id="empty" class="empty">
+    <div class="drop" id="drop">
+      <h2>Перетащите сюда два файла</h2>
+      <ol>
+        <li><b>Реестр счетов на оплату</b>: Excel или CSV из 1С или вашей таблицы. Нужны колонки «Номер счёта», «БИН/ИИН», «Сумма»; «Срок оплаты» — по желанию.</li>
+        <li><b>Выписка Kaspi Business</b>: файл обмена с 1С (.txt), Excel или CSV.</li>
+      </ol>
+      <p class="muted">Файлы обрабатываются прямо в браузере и никуда не отправляются.</p>
+      <div class="row"><label class="btn primary" for="file">Выбрать файлы</label><button class="btn" id="btnDemo2">Посмотреть на демо-данных</button></div>
+    </div>
+  </section>
+
+  <section id="dash" hidden>
+    <div class="kpis" id="kpis"></div>
+    <div class="aging card" id="aging"></div>
+    <nav class="tabs" role="tablist" id="tabs">
+      <button role="tab" data-tab="review" aria-selected="true">На проверке <span class="count" id="cReview"></span></button>
+      <button role="tab" data-tab="payments">Поступления</button>
+      <button role="tab" data-tab="invoices">Счета</button>
+      <button role="tab" data-tab="clients">Дебиторка</button>
+    </nav>
+    <div class="panel" id="p-review"></div>
+    <div class="panel" id="p-payments" hidden></div>
+    <div class="panel" id="p-invoices" hidden></div>
+    <div class="panel" id="p-clients" hidden></div>
+  </section>
+</main>
+
+<dialog id="dlgSettings">
+  <form method="dialog" class="settings">
+    <h2>Настройки</h2>
+    <label>БИН вашей компании<input id="sOwn" inputmode="numeric" maxlength="12" placeholder="12 цифр"><small>Переводы со своих счетов не будут считаться оплатой.</small></label>
+    <label>Допуск по сумме, ₸<input id="sTol" type="number" min="0" step="1"></label>
+    <label>Закрывать счёт автоматически при уверенности от <b id="sThrV"></b><input id="sThr" type="range" min="0.6" max="1" step="0.01"><small>Ниже порога платёж попадает на проверку.</small></label>
+    <label>БИН/ИИН плательщиков, чьи поступления не относятся к счетам<textarea id="sIgn" rows="2" placeholder="через запятую"></textarea></label>
+    <div class="aliases" id="aliasList"></div>
+    <div class="row wrap">
+      <button class="btn" type="button" id="btnBackup">Сохранить копию данных</button>
+      <label class="btn" for="restore">Восстановить из копии</label><input id="restore" type="file" accept=".json" hidden>
+      <button class="btn danger" type="button" id="btnClear">Очистить всё</button>
+    </div>
+    <div class="row end"><button class="btn primary" value="save" id="btnSave">Готово</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlgCopy">
+  <form method="dialog" class="settings">
+    <h2 id="cpTitle">Выгрузка</h2>
+    <p class="muted" style="margin:0">Скачивание файлов в этом окне недоступно. Скопируйте содержимое и вставьте в Excel или в пустой файл .csv.</p>
+    <textarea id="cpText" rows="10" readonly style="font:12px/1.4 Consolas,monospace;white-space:pre"></textarea>
+    <div class="row end"><button class="btn" type="button" id="cpCopy">Скопировать</button><button class="btn primary" value="close">Закрыть</button></div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="engine.js"></script>
+<script src="demo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
