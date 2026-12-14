@@ -450,7 +450,7 @@
     }
     for (const p of manual) {
       const d = decisions[p.id];
-      if (d.type === 'ignore') { apply(p, [], 'IGNORED', 1, { note: d.note || 'отмечено вручную' }); continue; }
+      if (d.type === 'ignore') { apply(p, [], 'IGNORED', 1, { note: d.note || 'отмечено вручную', byHand: true }); continue; }
       const plan = (d.alloc || []).filter(a => byNo.has(a.number) && a.amount > 0).map(a => ({ number: a.number, amount: round2(a.amount) }));
       apply(p, plan, 'MANUAL', 1, { note: d.note || '' });
     }
@@ -581,7 +581,7 @@
   function currentMarks(res) {
     const m = {};
     for (const x of res.invoices) for (const a of x.allocs) m[a.pid + '|' + x.number] = { amount: a.amount, status: a.status, date: a.date, docNo: a.docNo, rule: a.rule };
-    for (const r of res.payments) if (r.status === 'ignored') m[r.payment.id + '|—'] = { amount: r.payment.amount, status: 'ignored', date: r.payment.date, docNo: r.payment.docNo, rule: 'IGNORED', note: r.note || '' };
+    for (const r of res.payments) if (r.status === 'ignored') m[r.payment.id + '|—'] = { amount: r.payment.amount, status: 'ignored', date: r.payment.date, docNo: r.payment.docNo, rule: 'IGNORED', note: r.note || '', byHand: !!r.byHand };
     return m;
   }
   function journalDiff(prev, res, at, by) {
@@ -589,11 +589,11 @@
     const pay = new Map(res.payments.map(r => [r.payment.id, r.payment]));
     const inv = new Map(res.invoices.map(x => [x.number, x]));
     const base = (key, m) => { const [pid, number] = key.split('|'); const p = pay.get(pid) || {}; const x = inv.get(number) || {};
-      return { at, by: m.status === 'manual' || m.status === 'ignored' ? (by && by !== 'автоматически' ? by : 'бухгалтер') : 'автоматически', pid, number: number === '—' ? '' : number, client: x.clientName || p.payerName || '',
+      return { at, by: m.status === 'manual' || m.byHand ? (by && by !== 'автоматически' ? by : 'бухгалтер') : 'автоматически', pid, number: number === '—' ? '' : number, client: x.clientName || p.payerName || '',
         amount: m.amount, payDate: m.date, docNo: m.docNo, payer: p.payerName || '', rule: RULES[m.rule] || m.rule }; };
     for (const k in cur) {
       const o = prev && prev[k];
-      if (!o) ev.push(Object.assign(base(k, cur[k]), { event: cur[k].status === 'ignored' ? 'Платёж отмечен как не относящийся к счетам' : cur[k].status === 'manual' ? 'Оплата подтверждена вручную' : 'Оплата отмечена автоматически' }));
+      if (!o) ev.push(Object.assign(base(k, cur[k]), { event: cur[k].status === 'ignored' ? (cur[k].byHand ? 'Платёж отмечен как не относящийся к счетам' : 'Платёж пропущен: ' + (cur[k].note || 'не относится к счетам')) : cur[k].status === 'manual' ? 'Оплата подтверждена вручную' : 'Оплата отмечена автоматически' }));
       else if (o.amount !== cur[k].amount || o.status !== cur[k].status) ev.push(Object.assign(base(k, cur[k]), { event: 'Отметка изменена: ' + o.amount + ' → ' + cur[k].amount }));
     }
     for (const k in prev || {}) if (!cur[k]) ev.push(Object.assign(base(k, prev[k]), { by, event: 'Отметка снята' }));

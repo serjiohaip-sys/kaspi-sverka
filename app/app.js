@@ -289,13 +289,15 @@
   function nowLocal() { const t = new Date(); return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 19); }
 
   // ---------- сводка за день ----------
-  function showText(title, text, note) {
-    $('#cpTitle').textContent = title; $('#cpText').value = text; $('#cpNote').textContent = note;
+  function showText(title, text, note, wrap) {
+    const ta = $('#cpText'); ta.style.whiteSpace = wrap ? 'pre-wrap' : 'pre';
+    $('#cpTitle').textContent = title; ta.value = text; $('#cpNote').textContent = note;
     if (!$('#dlgCopy').open) $('#dlgCopy').showModal();
+    ta.scrollTop = 0; ta.scrollLeft = 0; ta.setSelectionRange(0, 0);
   }
   function openDigest() {
     const dg = S.digest(res, res.summary.today);
-    showText('Сводка за ' + d(dg.day), dg.text, 'Её же автоматический режим присылает в Telegram или на webhook каждый день. Можно скопировать и отправить вручную.');
+    showText('Сводка за ' + d(dg.day), dg.text, 'Её же автоматический режим присылает в Telegram или на webhook каждый день. Можно скопировать и отправить вручную.', true);
   }
 
   // ---------- компании ----------
