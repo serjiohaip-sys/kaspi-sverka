@@ -279,8 +279,8 @@
     const list = all.filter(e => !q || [e.event, e.number, e.client, e.payer, e.by, e.docNo].join(' ').toLowerCase().includes(q)).slice(0, 500);
     $('#p-journal').innerHTML = `<div class="toolbar"><input type="search" id="jQ" placeholder="Поиск: счёт, клиент, плательщик, событие" value="${esc(ui.jQ || '')}">
         <span class="muted">${all.length} событий${list.length < all.length && !q ? ', показаны последние 500' : ''}</span><span style="flex:1"></span><button class="btn sm" id="expJ">Выгрузить журнал</button></div>
-      <div class="tablewrap card"><table><thead><tr><th>Когда</th><th>Кто</th><th>Событие</th><th>Счёт</th><th class="num">Сумма</th><th>Платёж</th></tr></thead><tbody>
-      ${list.map(e => `<tr><td>${esc(e.at.replace('T', ' ').slice(0, 16))}</td><td>${esc(e.by)}</td><td>${esc(e.event)}<br><small>${esc(e.rule || '')}</small></td>
+      <div class="tablewrap card"><table class="jt"><thead><tr><th>Когда</th><th>Кто</th><th>Событие</th><th>Счёт</th><th class="num">Сумма</th><th>Платёж</th></tr></thead><tbody>
+      ${list.map(e => `<tr><td>${d(e.at.slice(0, 10))} ${esc(e.at.slice(11, 16))}</td><td>${esc(e.by)}</td><td>${esc(e.event)}<br><small>${esc(e.rule || '')}</small></td>
         <td>${esc(e.number || '—')}<br><small>${esc(e.client)}</small></td><td class="num">${money(e.amount)}</td><td><small>${d(e.payDate)} № ${esc(e.docNo || '—')}<br>${esc(e.payer)}</small></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Событий пока нет</td></tr>'}
       </tbody></table></div>`;
     $('#jQ').addEventListener('input', e => { ui.jQ = e.target.value; const pos = e.target.selectionStart; renderJournal(); const n = $('#jQ'); n.focus(); n.setSelectionRange(pos, pos); });
